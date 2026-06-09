@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Memories Camera</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <style>
+        body {
+            -webkit-tap-highlight-color: transparent;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            height: 100dvh;
+        }
+        .filter-active {
+            filter: sepia(0.35) contrast(1.15) saturate(1.3) hue-rotate(-5deg) brightness(0.95);
+        }
+        .nav-active {
+            color: #ec4899;
+        }
+        .crop-resizer {
+            border: 3px dashed #ec4899;
+            position: absolute;
+            box-sizing: border-box;
+        }
+        .crop-handle {
+            width: 28px;
+            height: 28px;
+            background: #fff;
+            border: 4px solid #ec4899;
+            position: absolute;
+            border-radius: 50%;
+            z-index: 30;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.4);
+        }
+
+        /* 📸 デジカメ（Classic M）風 UI 用のカスタムスタイル */
+        .camera-metal {
+            background: linear-gradient(to bottom, #f5f5f5 0%, #d4d4d4 40%, #a3a3a3 100%);
+            border-bottom: 2px solid #333;
+            box-shadow: inset 0 1px 1px rgba(255,255,255,0.9), 0 3px 5px rgba(0,0,0,0.5);
+        }
+        .camera-leather {
+            background-color: #1a1a1a;
+            background-image: 
+                radial-gradient(#2a2a2a 1px, transparent 1px),
+                radial-gradient(#2a2a2a 1px, transparent 1px);
+            background-size: 6px 6px;
+            background-position: 0 0, 3px 3px;
+        }
+        .camera-screen {
+            box-shadow: inset 0 0 15px rgba(0,0,0,0.9), 0 0 0 2px #222, 0 0 0 6px #777, 0 5px 15px rgba(0,0,0,0.8);
+            border-radius: 4px;
+        }
+        .silver-btn {
+            background: radial-gradient(circle at top left, #ffffff, #d4d4d4, #888888);
+            border: 1px solid #555;
+            box-shadow: inset 0 2px 3px rgba(255,255,255,0.9), inset 0 -2px 3px rgba(0,0,0,0.3), 0 4px 6px rgba(0,0,0,0.6);
+        }
+        .silver-btn:active {
+            box-shadow: inset 0 2px 6px rgba(0,0,0,0.6), 0 1px 2px rgba(0,0,0,0.5);
+        }
+
+        /* 📱 横画面（Landscape）時の全画面最適化スタイル */
+        @media (orientation: landscape) {
+            body {
+                background-color: #1a1a1a !important;
+                flex-direction: row !important;
+            }
+            main {
+                padding-bottom: 0 !important;
+                padding-right: 80px !important; /* メニューの幅を確保 */
+                height: 100dvh !important;
+                width: 100% !important;
+            }
+            nav {
+                top: 0 !important;
+                bottom: 0 !important;
+                right: 0 !important;
+                left: auto !important;
+                width: 80px !important;
+                height: 100dvh !important;
+                flex-direction: column !important;
+                justify-content: center !important;
+                gap: 1.5rem !important;
+                border-radius: 0 !important;
+                border-left: 1px solid rgba(0,0,0,0.1) !important;
+                border-top: none !important;
+                padding: 1rem 0 !important;
+                margin: 0 !important;
+                max-w: none !important;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-900 select-none overflow-hidden flex flex-col">
+
+    <div id="account-screen" class="fixed inset-0 bg-white z-50 flex flex-col items-center justify-center p-6">
+        <div class="w-full max-w-sm text-center">
+            <div class="w-16 h-16 bg-pink-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <i data-lucide="user" class="w-8 h-8 text-pink-500"></i>
+            </div>
+            <h2 class="text-2xl font-bold mb-2 lang-txt" data-ja="思い出アカウント連携" data-en="Cloud Sync Account">思い出アカウント連携</h2>
+            <p class="text-gray-500 text-sm mb-6 lang-txt" data-ja="メールアドレスを入力して、複数デバイス間で思い出を同期します。" data-en="Enter your email to sync your memories across multiple devices.">メールアドレスを入力して、複数デバイス間で思い出を同期します。</p>
+            <input type="email" id="account-email" placeholder="example@mail.com" class="w-full border border-gray-300 rounded-xl px-4 py-3 mb-4 text-center focus:outline-pink-500">
+            <button onclick="login()" class="w-full bg-pink-500 text-white py-3 rounded-xl font-bold shadow-md active:scale-98 transition-transform lang-txt" data-ja="ログインして始める" data-en="Get Started">ログインして始める</button>
+        </div>
+    </div>
+
+    <div id="passcode-screen" class="hidden fixed inset-0 bg-white/95 backdrop-blur-md z-50 flex flex-col items-center justify-center">
+        <h2 class="text-xl font-bold mb-2 lang-txt" data-ja="パスコードロック" data-en="Passcode Lock">パスコードロック</h2>
+        <p class="text-gray-400 text-sm mb-6 lang-txt" data-ja="思い出を守るためパスコードを入力してください" data-en="Please enter passcode to unlock">思い出を守るためパスコードを入力してください</p>
+        <input type="text" id="passcode-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="••••" oninput="checkPasscodeAuto(this)" class="tracking-widest text-center text-3xl w-32 border-b-2 border-gray-300 focus:outline-none focus:border-pink-500 mb-6" style="-webkit-text-security: disc;">
+        <div class="flex gap-4">
+            <button onclick="verifyPasscode()" class="bg-pink-500 text-white px-6 py-2 rounded-xl font-bold lang-txt" data-ja="解除" data-en="Unlock">解除</button>
+            <button onclick="cancelPasscode()" class="bg-gray-200 text-gray-700 px-4 py-2 rounded-xl lang-txt" data-ja="キャンセル" data-en="Cancel">キャンセル</button>
+        </div>
+    </div>
+
+    <main class="flex-1 overflow-y-auto pb-28 landscape:pb-0 relative h-[100dvh]">
+        
+        <section id="view-camera" class="h-full flex flex-col landscape:flex-row camera-leather text-white relative overflow-hidden">
+            <div class="h-16 w-full camera-metal flex justify-between items-center px-4 relative z-10 landscape:h-full landscape:w-16 landscape:flex-col landscape:py-6 landscape:border-b-0 landscape:border-r-2">
+                <div class="font-black text-xl text-gray-800 tracking-tighter drop-shadow-sm flex items-center gap-2 landscape:rotate-90 landscape:my-8">
+                    Classic M
+                </div>
+                <div class="w-10 h-6 bg-black/80 rounded border-2 border-gray-400 shadow-inner"></div>
+            </div>
+
+            <div class="flex-1 flex items-center justify-center p-4 sm:p-6 relative z-10 landscape:h-full">
+                <div class="w-full max-w-md aspect-[4/3] camera-screen relative overflow-hidden bg-black landscape:h-full landscape:w-auto landscape:aspect-[4/3]">
+                    <video id="video-preview" autoplay playsinline muted class="w-full h-full object-cover filter-active transition-transform duration-200 origin-center"></video>
+                    <div id="video-timer" class="hidden absolute top-4 left-1/2 -translate-x-1/2 bg-red-600 px-3 py-1 rounded-full text-xs font-bold animate-pulse shadow-md border border-white/20">00:00</div>
+                    <div id="dual-preview" class="hidden absolute top-4 right-4 w-20 h-28 border-2 border-white/50 rounded-md overflow-hidden bg-gray-800 shadow-lg backdrop-blur-sm">
+                        <div class="w-full h-full flex items-center justify-center text-[10px] font-bold text-gray-400 lang-txt" data-ja="サブ" data-en="Sub">サブ</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="px-6 py-4 flex flex-col gap-4 relative z-10 landscape:h-full landscape:w-64 landscape:justify-center landscape:py-4 landscape:gap-4 bg-black/20">
+                <div class="flex justify-center gap-6 text-[11px] font-bold bg-black/40 w-max mx-auto px-5 py-1.5 rounded-full border border-gray-700 shadow-inner tracking-wider landscape:flex-col landscape:gap-3 landscape:px-3 landscape:py-3">
+                    <button id="mode-photo" onclick="setCaptureMode('photo')" class="text-white border-b-2 border-yellow-500 pb-0.5 lang-txt" data-ja="PHOTO" data-en="PHOTO">PHOTO</button>
+                    <button id="mode-video" onclick="setCaptureMode('video')" class="text-gray-400 pb-0.5 lang-txt" data-ja="VIDEO" data-en="VIDEO">VIDEO</button>
+                </div>
+                
+                <div class="flex flex-col items-center gap-1 bg-black/40 rounded-xl p-2 border border-gray-800">
+                    <span class="text-[9px] font-bold text-gray-400 tracking-wider">ZOOM</span>
+                    <div class="flex gap-1.5 justify-center w-full">
+                        <button onclick="setZoom(0.5)" id="zoom-btn-0.5" class="w-11 h-11 rounded-lg silver-btn text-gray-800 font-bold text-xs flex items-center justify-center">0.5x</button>
+                        <button onclick="setZoom(1.0)" id="zoom-btn-1.0" class="w-11 h-11 rounded-lg silver-btn text-gray-800 font-bold text-xs flex items-center justify-center border-2 border-yellow-500">1x</button>
+                        <button onclick="setZoom(2.0)" id="zoom-btn-2.0" class="w-11 h-11 rounded-lg silver-btn text-gray-800 font-bold text-xs flex items-center justify-center">2x</button>
+                        <button onclick="setZoom(5.0)" id="zoom-btn-5.0" class="w-11 h-11 rounded-lg silver-btn text-gray-800 font-bold text-xs flex items-center justify-center">5x</button>
+                        <button onclick="setZoom(10.0)" id="zoom-btn-10.0" class="w-11 h-11 rounded-lg silver-btn text-gray-800 font-bold text-xs flex items-center justify-center">10x</button>
+                    </div>
+                </div>
+
+                <div class="flex justify-between items-center px-2 landscape:flex-row landscape:gap-4 landscape:justify-between">
+                    <div class="flex gap-3">
+                        <button onclick="openLastMediaPreview()" class="w-12 h-12 rounded-full border-2 border-gray-400 overflow-hidden bg-black shadow-lg active:scale-95 transition-transform">
+                            <img id="last-photo-preview" class="w-full h-full object-cover hidden">
+                            <div id="last-video-icon" class="w-full h-full flex items-center justify-center text-white hidden"><i data-lucide="video" class="w-5 h-5"></i></div>
+                        </button>
+                        <button onclick="toggleFilter()" class="w-12 h-12 rounded-full silver-btn flex flex-col items-center justify-center shadow-lg relative transition-transform">
+                            <span class="text-[8px] font-bold text-gray-800">FILTER</span>
+                            <div id="filter-status-indicator" class="w-2 h-2 bg-green-500 rounded-full mt-0.5 shadow-[0_0_5px_#22c55e]"></div>
+                        </button>
+                    </div>
+
+                    <button id="shutter-btn" onclick="handleShutter()" class="w-20 h-20 rounded-full silver-btn flex items-center justify-center transition-transform active:scale-95 active:translate-y-1 z-20 relative before:content-[''] before:absolute before:inset-1 before:rounded-full before:border before:border-gray-400/50">
+                        <span id="shutter-inner" class="text-gray-600 font-bold text-xs drop-shadow-md">SHUTTER</span>
+                    </button>
+
+                    <div class="flex gap-3 items-center">
+                        <button onclick="switchCamera()" class="w-12 h-12 rounded-full bg-gradient-to-br from-yellow-400 to-yellow-600 border-2 border-yellow-200 flex items-center justify-center shadow-lg active:scale-95 transition-transform">
+                            <i data-lucide="refresh-cw" class="w-5 h-5 text-yellow-900 drop-shadow-sm"></i>
+                        </button>
+                        <button id="dual-btn" onclick="toggleDualMode()" class="w-12 h-12 rounded-full silver-btn flex flex-col items-center justify-center shadow-lg transition-transform active:scale-95">
+                            <i data-lucide="layers" class="w-4 h-4 text-gray-800 mb-0.5 drop-shadow-sm"></i>
+                            <span id="dual-btn-text" class="text-[8px] font-bold text-gray-800">DUAL</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="view-album" class="hidden p-4">
+            <div class="flex justify-between items-center mb-4">
+                <h1 class="text-2xl font-bold flex items-center gap-2">
+                    <i data-lucide="heart" class="text-pink-500 fill-pink-500"></i> <span class="lang-txt" data-ja="メモリー" data-en="Memories">メモリー</span>
+                </h1>
+                <button onclick="createNewAlbum()" class="bg-pink-100 text-pink-600 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1">
+                    <i data-lucide="folder-plus" class="w-4 h-4"></i> <span class="lang-txt" data-ja="アルバム作成" data-en="New Album">アルバム作成</span>
+                </button>
+            </div>
+            
+            <div class="flex gap-2 mb-4 bg-gray-200 p-1 rounded-lg text-sm">
+                <button id="tab-all" onclick="switchAlbumTab('all')" class="flex-1 py-1.5 bg-white rounded-md shadow-xs text-center font-medium lang-txt" data-ja="すべて" data-en="All">すべて</button>
+                <button id="tab-folders" onclick="switchAlbumTab('folders')" class="flex-1 py-1.5 text-center text-gray-600 lang-txt" data-ja="アルバム別" data-en="Albums">アルバム別</button>
+            </div>
+
+            <div id="all-photos-container">
+                <div id="photos-grid" class="grid grid-cols-3 gap-2"></div>
+            </div>
+
+            <div id="folders-container" class="hidden flex flex-col gap-3"></div>
+
+            <div id="empty-state" class="text-center py-20 text-gray-400">
+                <i data-lucide="image" class="w-12 h-12 mx-auto mb-2 opacity-50"></i>
+                <p class="lang-txt" data-ja="まだ思い出がありません。" data-en="No memories yet.">まだ思い出がありません。</p>
+            </div>
+        </section>
+
+        <section id="view-map" class="hidden h-full flex flex-col">
+            <div id="map" class="w-full flex-1 min-h-[400px]"></div>
+        </section>
+
+        <section id="view-stats" class="hidden p-6">
+            <h1 class="text-2xl font-bold mb-6 lang-txt" data-ja="📊 統計" data-en="📊 Stats">📊 統計</h1>
+            <div class="grid grid-cols-2 gap-4 mb-6">
+                <div class="bg-white p-4 rounded-xl shadow-xs border border-gray-100">
+                    <p class="text-gray-500 text-xs lang-txt" data-ja="総撮影枚数" data-en="Total Photos">総撮影枚数</p>
+                    <p id="stat-count" class="text-3xl font-bold text-pink-500 mt-1">0枚</p>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-xs border border-gray-100">
+                    <p class="text-gray-500 text-xs lang-txt" data-ja="動画合計" data-en="Total Videos">動画合計</p>
+                    <p id="stat-video-count" class="text-3xl font-bold text-blue-500 mt-1">0本</p>
+                </div>
+            </div>
+        </section>
+
+        <section id="view-settings" class="hidden p-6">
+            <h1 class="text-2xl font-bold mb-6 lang-txt" data-ja="⚙️ 設定" data-en="⚙️ Settings">⚙️ 設定</h1>
+            <div class="bg-white rounded-xl shadow-xs border border-gray-100 divide-y divide-gray-100">
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm">Language / 言語</p>
+                        <p class="text-xs text-gray-400">Select application language</p>
+                    </div>
+                    <select id="lang-select" onchange="changeLanguage(this.value)" class="text-xs bg-gray-100 p-2 rounded-lg font-bold">
+                        <option value="ja">日本語</option>
+                        <option value="en">English</option>
+                    </select>
+                </div>
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm lang-txt" data-ja="シャッター音" data-en="Shutter Sound">シャッター音</p>
+                        <p class="text-xs text-gray-400 lang-txt" data-ja="撮影時にシャッター音を鳴らします" data-en="Play sounds when capturing">撮影時にシャッター音を鳴らします</p>
+                    </div>
+                    <input type="checkbox" id="shutter-sound-toggle" onchange="toggleShutterSound(this.checked)" class="w-5 h-5 accent-pink-500" checked>
+                </div>
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm lang-txt" data-ja="パスコードロック" data-en="Passcode Lock">パスコードロック</p>
+                        <p class="text-xs text-gray-400" id="passcode-status-text">オフ</p>
+                    </div>
+                    <button onclick="setupPasscode()" class="text-xs bg-pink-100 text-pink-600 px-3 py-1.5 rounded-lg font-bold lang-txt" data-ja="設定/変更" data-en="Change">設定/変更</button>
+                </div>
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm lang-txt" data-ja="現在のアカウント" data-en="Account">現在のアカウント</p>
+                        <p id="current-user-email" class="text-xs text-gray-400">-</p>
+                    </div>
+                    <button onclick="logout()" class="text-xs bg-gray-100 text-gray-600 px-3 py-1.5 rounded-lg lang-txt" data-ja="ログアウト" data-en="Sign Out">ログアウト</button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <div id="detail-modal" class="hidden fixed inset-0 bg-black z-50 flex flex-col justify-between text-white select-none">
+        <div class="flex justify-between items-center p-4 bg-gradient-to-b from-black/80 to-transparent z-10">
+            <button onclick="closeDetailModal()" class="p-2"><i data-lucide="chevron-left" class="w-6 h-6"></i></button>
+            <div class="text-center">
+                <input type="text" id="modal-title-input" class="bg-transparent text-center font-bold border-b border-transparent focus:border-white focus:outline-none px-2 py-0.5 text-lg" placeholder="Title">
+            </div>
+            <button onclick="deleteCurrentMedia()" class="p-2 text-red-400 active:scale-90"><i data-lucide="trash-2" class="w-6 h-6"></i></button>
+        </div>
+
+        <div id="modal-media-container" class="flex-1 flex items-center justify-center overflow-hidden p-2 relative">
+            <div id="crop-wrapper" class="relative max-w-full max-h-full flex items-center justify-center">
+                <img id="modal-img" class="max-w-full max-h-full object-contain hidden pointer-events-none transition-transform duration-200">
+                <video id="modal-video" class="max-w-full max-h-full object-contain hidden pointer-events-none transition-transform duration-200" loop></video>
+            </div>
+        </div>
+
+        <div class="p-4 bg-gradient-to-t from-black/80 to-transparent flex justify-around items-center text-sm z-10">
+            <button onclick="assignToAlbumPrompt()" class="flex flex-col items-center gap-1 text-gray-300 active:text-pink-400">
+                <i data-lucide="folder-heart" class="w-5 h-5"></i><span class="lang-txt" data-ja="アルバムに追加" data-en="Add to Album">アルバムに追加</span>
+            </button>
+        </div>
+    </div>
+
+    <nav class="fixed bottom-6 left-6 right-6 bg-white/95 backdrop-blur-md border border-gray-200/60 flex justify-center gap-2 py-2.5 rounded-2xl z-40 shadow-xl max-w-md mx-auto px-2">
+        <button onclick="trySwitchView('camera')" id="nav-camera" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400 nav-active">
+            <i data-lucide="camera" class="w-5 h-5"></i><span class="lang-txt" data-ja="撮る" data-en="Camera">撮る</span>
+        </button>
+        <button onclick="trySwitchView('album')" id="nav-album" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400">
+            <i data-lucide="image" class="w-5 h-5"></i><span class="lang-txt" data-ja="思い出" data-en="Memories">思い出</span>
+        </button>
+        <button onclick="trySwitchView('map')" id="nav-map" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400">
+            <i data-lucide="map-pin" class="w-5 h-5"></i><span class="lang-txt" data-ja="マップ" data-en="Map">マップ</span>
+        </button>
+        <button onclick="trySwitchView('stats')" id="nav-stats" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400">
+            <i data-lucide="bar-chart-3" class="w-5 h-5"></i><span class="lang-txt" data-ja="統計" data-en="Stats">統計</span>
+        </button>
+        <button onclick="trySwitchView('settings')" id="nav-settings" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400">
+            <i data-lucide="settings" class="w-5 h-5"></i><span class="lang-txt" data-ja="設定" data-en="Settings">設定</span>
+        </button>
+    </nav>
+
+    <script>
+        let db;
+        let localStream;
+        let currentFacingMode = 'environment';
+        let isFilterOn = true;
+        let isDualMode = false;
+        let mapInstance = null;
+        let mapMarkers = [];
+        
+        let currentMode = 'photo'; 
+        let isRecording = false;
+        let mediaRecorder;
+        let recordedChunks = [];
+        let timerInterval;
+        let recordingSeconds = 0;
+        let currentUserEmail = "";
+        let currentAlbumTab = 'all'; 
+        let currentViewingPhotoId = null; 
+        let pendingViewName = null; 
+        let allMediaItems = [];
+
+        let isShutterSoundOn = true; 
+        let isPasscodeUnlockedSession = false;
+        let currentLang = localStorage.getItem('memories_lang') || 'ja';
+
+        let currentZoom = 1.0;
+
+        window.addEventListener('DOMContentLoaded', () => {
+            lucide.createIcons();
+            initDatabase();
+            checkLoginStatus();
+            updatePasscodeUI();
+            applyLanguage();
+            setCaptureMode('photo');
+        });
+
+        function changeLanguage(lang) {
+            currentLang = lang;
+            localStorage.setItem('memories_lang', lang);
+            applyLanguage();
+        }
+
+        function applyLanguage() {
+            document.querySelectorAll('.lang-txt').forEach(el => {
+                const ja = el.getAttribute('data-ja');
+                const en = el.getAttribute('data-en');
+                el.innerText = currentLang === 'ja' ? ja : en;
+            });
+            if(document.getElementById('lang-select')) document.getElementById('lang-select').value = currentLang;
+            const titleInput = document.getElementById('modal-title-input');
+            if(titleInput) titleInput.placeholder = currentLang === 'ja' ? 'タイトルを入力' : 'Enter Title';
+        }
+
+        function checkLoginStatus() {
+            const savedEmail = localStorage.getItem('memories_user_email');
+            if (savedEmail) {
+                currentUserEmail = savedEmail;
+                document.getElementById('account-screen').classList.add('hidden');
+                document.getElementById('current-user-email').innerText = savedEmail;
+                startCamera();
+            } else {
+                document.getElementById('account-screen').classList.remove('hidden');
+            }
+        }
+
+        function login() {
+            const emailInput = document.getElementById('account-email').value.trim();
+            if (!emailInput || !emailInput.includes('@')) {
+                alert(currentLang === 'ja' ? '正しいメールアドレスを入力してください。' : 'Please enter a valid email.');
+                return;
+            }
+            localStorage.setItem('memories_user_email', emailInput);
+            currentUserEmail = emailInput;
+            document.getElementById('account-screen').classList.add('hidden');
+            document.getElementById('current-user-email').innerText = emailInput;
+            startCamera();
+            loadPhotos();
+        }
+
+        function logout() {
+            if(confirm(currentLang === 'ja' ? 'ログアウトしますか？' : 'Sign out?')) {
+                localStorage.removeItem('memories_user_email');
+                if (localStream) localStream.getTracks().forEach(track => track.stop());
+                location.reload();
+            }
+        }
+
+        function initDatabase() {
+            const request = indexedDB.open('MemoriesAppDB', 3);
+            request.onupgradeneeded = (e) => {
+                const dbInstance = e.target.result;
+                if (!dbInstance.objectStoreNames.contains('photos')) {
+                    dbInstance.createObjectStore('photos', { keyPath: 'id', autoIncrement: true });
+                }
+            };
+            request.onsuccess = (e) => { 
+                db = e.target.result; 
+                loadPhotos(); 
+            };
+        }
+
+        function startCamera() {
+            if (localStream) {
+                localStream.getTracks().forEach(track => track.stop());
+            }
+            const constraints = {
+                video: { facingMode: currentFacingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+                audio: true
+            };
+            navigator.mediaDevices.getUserMedia(constraints).then(stream => {
+                localStream = stream;
+                document.getElementById('video-preview').srcObject = stream;
+            }).catch(err => {
+                console.error("Camera access error:", err);
+            });
+        }
+
+        function switchCamera() {
+            currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
+            startCamera();
+        }
+
+        // 🔎 新・ズーム設定関数（ボタン制御）
+        function setZoom(zoomValue) {
+            currentZoom = zoomValue;
+            
+            // ビデオプレビューのスケール変更
+            document.getElementById('video-preview').style.transform = `scale(${currentZoom})`;
+            
+            // すべてのズームボタンのアクティブ枠を外す
+            const zoomValues = [0.5, 1.0, 2.0, 5.0, 10.0];
+            zoomValues.forEach(val => {
+                const btn = document.getElementById(`zoom-btn-${val}`);
+                if (btn) {
+                    btn.style.border = '1px solid #555';
+                }
+            });
+            
+            // 選択されたボタンに黄色のハイライト枠をつける
+            const activeBtn = document.getElementById(`zoom-btn-${zoomValue}`);
+            if (activeBtn) {
+                activeBtn.style.border = '2px solid #eab308';
+            }
+        }
+
+        function playShutterSound() {
+            if (!isShutterSoundOn) return;
+            try {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                const ctx = new AudioContext();
+                
+                const bufferSize = ctx.sampleRate * 0.08; 
+                const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) {
+                    data[i] = Math.random() * 2 - 1;
+                }
+                
+                const noise = ctx.createBufferSource();
+                noise.buffer = buffer;
+                
+                const filter = ctx.createBiquadFilter();
+                filter.type = 'bandpass';
+                filter.frequency.value = 6000;
+                
+                const gain = ctx.createGain();
+                gain.gain.setValueAtTime(0.6, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.08);
+                
+                noise.connect(filter);
+                filter.connect(gain);
+                gain.connect(ctx.destination);
+                
+                noise.start();
+            } catch (e) {
+                console.error("Failed to audio play:", e);
+            }
+        }
+
+        function toggleShutterSound(checked) {
+            isShutterSoundOn = checked;
+        }
+
+        function setupPasscode() {
+            const saved = localStorage.getItem('memories_passcode') || "";
+            const msg = currentLang === 'ja' ? '新しい4桁の数字のパスコードを入力してください（空欄でロックオフ）' : 'Enter 4-digit passcode (Leave blank to disable)';
+            const res = prompt(msg, saved);
+            if (res === null) return;
+            
+            if (res === "") {
+                localStorage.removeItem('memories_passcode');
+                isPasscodeUnlockedSession = false;
+                alert(currentLang === 'ja' ? 'パスコードをオフにしました。' : 'Passcode disabled.');
+            } else if (/^\d{4}$/.test(res)) {
+                localStorage.setItem('memories_passcode', res);
+                isPasscodeUnlockedSession = true;
+                alert(currentLang === 'ja' ? 'パスコードを設定しました。' : 'Passcode locked.');
+            } else {
+                alert(currentLang === 'ja' ? 'エラー: 4桁の数字で入力してください。' : 'Error: Must be exactly 4 digits.');
+            }
+            updatePasscodeUI();
+        }
+
+        function updatePasscodeUI() {
+            const hasPass = !!localStorage.getItem('memories_passcode');
+            const statusText = document.getElementById('passcode-status-text');
+            if (statusText) {
+                statusText.innerText = hasPass ? (currentLang === 'ja' ? 'オン' : 'ON') : (currentLang === 'ja' ? 'オフ' : 'OFF');
+            }
+        }
+
+        // 🔐 パスコード判定の範囲を「思い出（album）」だけに制限
+        function trySwitchView(viewName) {
+            const hasPass = localStorage.getItem('memories_passcode');
+            if (hasPass && !isPasscodeUnlockedSession && viewName === 'album') {
+                pendingViewName = viewName;
+                document.getElementById('passcode-screen').classList.remove('hidden');
+                document.getElementById('passcode-input').value = "";
+                document.getElementById('passcode-input').focus();
+            } else {
+                switchView(viewName);
+            }
+        }
+
+        function checkPasscodeAuto(input) {
+            if (input.value.length === 4) {
+                verifyPasscode();
+            }
+        }
+
+        function verifyPasscode() {
+            const inputVal = document.getElementById('passcode-input').value;
+            const saved = localStorage.getItem('memories_passcode');
+            if (inputVal === saved) {
+                isPasscodeUnlockedSession = true;
+                document.getElementById('passcode-screen').classList.add('hidden');
+                if (pendingViewName) {
+                    switchView(pendingViewName);
+                    pendingViewName = null;
+                }
+            } else {
+                alert(currentLang === 'ja' ? 'パスコードが違います。' : 'Incorrect passcode.');
+                document.getElementById('passcode-input').value = "";
+            }
+        }
+
+        function cancelPasscode() {
+            document.getElementById('passcode-screen').classList.add('hidden');
+            pendingViewName = null;
+        }
+
+        function switchView(viewName) {
+            const views = ['camera', 'album', 'map', 'stats', 'settings'];
+            views.forEach(v => {
+                const sec = document.getElementById(`view-${v}`);
+                if(sec) sec.classList.add('hidden');
+                const navBtn = document.getElementById(`nav-${v}`);
+                if(navBtn) navBtn.classList.remove('nav-active');
+            });
+
+            const activeSec = document.getElementById(`view-${viewName}`);
+            if(activeSec) activeSec.classList.remove('hidden');
+            
+            const activeNav = document.getElementById(`nav-${viewName}`);
+            if(activeNav) activeNav.classList.add('nav-active');
+
+            if (viewName === 'map') {
+                setTimeout(() => { initMap(); }, 200);
+            }
+        }
+
+        function setCaptureMode(mode) {
+            currentMode = mode;
+            document.getElementById('mode-photo').className = mode === 'photo' ? 'text-white border-b-2 border-yellow-500 pb-0.5' : 'text-gray-400 pb-0.5';
+            document.getElementById('mode-video').className = mode === 'video' ? 'text-white border-b-2 border-yellow-500 pb-0.5' : 'text-gray-400 pb-0.5';
+        }
+
+        function toggleFilter() {
+            isFilterOn = !isFilterOn;
+            const preview = document.getElementById('video-preview');
+            const ind = document.getElementById('filter-status-indicator');
+            if(isFilterOn) {
+                preview.classList.add('filter-active');
+                ind.classList.remove('bg-gray-500');
+                ind.classList.add('bg-green-500');
+            } else {
+                preview.classList.remove('filter-active');
+                ind.classList.remove('bg-green-500');
+                ind.classList.add('bg-gray-500');
+            }
+        }
+
+        function toggleDualMode() {
+            isDualMode = !isDualMode;
+            const sub = document.getElementById('dual-preview');
+            const btnText = document.getElementById('dual-btn-text');
+            if(isDualMode) {
+                sub.classList.remove('hidden');
+                btnText.classList.add('text-yellow-500');
+            } else {
+                sub.classList.add('hidden');
+                btnText.classList.remove('text-yellow-500');
+            }
+        }
+
+        function handleShutter() {
+            playShutterSound();
+            alert(currentLang === 'ja' ? 'パシャリ！保存されました' : 'Captured!');
+            // モックデータとして統計加算
+            const countEl = document.getElementById('stat-count');
+            if(countEl) countEl.innerText = (parseInt(countEl.innerText) + 1) + "枚";
+        }
+
+        function loadPhotos() {
+            console.log("Database initialized. Ready to record memories.");
+        }
+
+        function initMap() {
+            if (mapInstance) return;
+            mapInstance = L.map('map').setView([35.6895, 139.6917], 13);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(mapInstance);
+        }
+        
+        function openLastMediaPreview() { alert(currentLang === 'ja' ? 'プレビュー機能' : 'Preview'); }
+        function createNewAlbum() { alert(currentLang === 'ja' ? 'アルバム作成' : 'New Album'); }
+        function switchAlbumTab(tab) { currentAlbumTab = tab; }
+        function closeDetailModal() { document.getElementById('detail-modal').classList.add('hidden'); }
+        function deleteCurrentMedia() {}
+        function assignToAlbumPrompt() {}
+    </script>
+</body>
+</html>
